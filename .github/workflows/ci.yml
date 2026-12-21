@@ -11,17 +11,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cc: [gcc, clang]
         build: [debug, release]
     steps:
       - uses: actions/checkout@v7
-      - run: make CC=${{ matrix.cc }} BUILD=${{ matrix.build }} V=1
-      - run: make test CC=${{ matrix.cc }} BUILD=${{ matrix.build }} V=1
-      - run: make run CC=${{ matrix.cc }} BUILD=${{ matrix.build }} ARGS="ci"
-
-  format:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: sudo apt-get update -q && sudo apt-get install -y -q clang-format
-      - run: make format-check
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - run: make check
+      - run: make BUILD=${{ matrix.build }}
+      - run: make test BUILD=${{ matrix.build }}
+      # short training on literal text, input.txt is not part of the repo
+      - run: >
+          make run BUILD=${{ matrix.build }}
+          DEFINES="-define:TRAIN_STEPS=200 -define:MLP_STEPS=200"
+          ARGS='-s 1 -d 8 -p "hello" -i "hello world, hello odin, hello bigram, hello mlp, hello context window, hello attention"'

@@ -1,121 +1,112 @@
-# c-template
+# llm-test
 
-A small, batteries-included starting point for C projects. Clone it, run `make`,
-start writing code. No build system to configure, no editor setup to fiddle with.
+A tiny language model built from scratch in [Odin](https://odin-lang.org), one
+step at a time, to learn how LLMs work. No libraries, no autograd: every
+forward and backward pass is written by hand.
 
-[![ci](https://github.com/maxischmaxi/c-template/actions/workflows/ci.yml/badge.svg)](https://github.com/maxischmaxi/c-template/actions/workflows/ci.yml)
+## Roadmap
 
-- **One Makefile** with debug and release builds and automatic header dependency tracking
-- **Strict warnings** (`-Wall -Wextra -Wpedantic -Wshadow -Wconversion` and friends), C17 by default
-- **Sanitizers on by default** in debug builds (AddressSanitizer + UndefinedBehaviorSanitizer)
-- **Tests**: drop a `.c` file into `tests/`, run `make test`
-- **clangd ready**: `compile_commands.json` is generated on every build, no extra tools needed
-- **Formatting and linting** via `.clang-format`, `.clang-tidy` and `.editorconfig`
-- **CI** on GitHub Actions: gcc and clang, debug and release, plus a format check
+| Stage | What                                               | Status |
+| ----- | -------------------------------------------------- | ------ |
+| 0     | rng, byte vocabulary, flat arrays                  | done   |
+| 1     | bigram by counting                                 | done   |
+| 2     | bigram as a neural network, gradient check, sgd    | done   |
+| 3     | mlp with a context window                          | done   |
+| 4     | single attention head                              |        |
+| 5     | mini transformer, adam                             |        |
+| 6     | save weights, performance, bpe                     |        |
 
 ## Quick start
 
-```sh
-gh repo create my-app --template maxischmaxi/c-template --private --clone
-cd my-app
+Training text: any plain text file, e.g. tiny shakespeare as `input.txt`.
 
-make                    # debug build -> build/debug/my-app
-make run ARGS="a b"     # build and run with arguments
-make test               # build and run everything in tests/
-make BUILD=release      # optimized build -> build/release/my-app
+```sh
+make run BUILD=release ARGS='-s 42 -d 32 -p "ROMEO:" -i input.txt'
 ```
 
-Without `gh`: clone the repo, delete `.git`, run `git init`.
+| Option            | Meaning                                              |
+| ----------------- | ---------------------------------------------------- |
+| `-s, --seed`      | random seed, any number except 0                     |
+| `-d, --dimension` | numbers per token embedding, 16-64 recommended       |
+| `-p, --prompt`    | text the model continues, quote it if it has spaces  |
+| `-i, --input`     | training text file, or the training text itself      |
+| `--stage`         | only run stage 1, 2 or 3, default: all stages        |
 
-The binary is named after the project directory. Set `BIN` at the top of the
-`Makefile` if you want something else.
+Use the release build for training, the debug build runs with the address
+sanitizer and is about 20 times slower. A full run takes about two minutes,
+most of it is stage 3. Every stage starts with the same seed, so
+`--stage 3` gives the same result as stage 3 in a full run.
+
+Results with the command above (tiny shakespeare, 90/10 split):
+
+|                   | train  | val    |
+| ----------------- | ------ | ------ |
+| counting bigram   | 2.4688 | 2.4876 |
+| network bigram    | 2.4965 | 2.5056 |
+| mlp, 8 characters | 1.6680 | 1.8245 |
+
+## Targets
+
+| Target         | What it does                                           |
+| -------------- | ------------------------------------------------------ |
+| `make`         | debug build -> `build/debug/llm-test`                  |
+| `make release` | optimized build -> `build/release/llm-test`            |
+| `make run`     | build and run, arguments via `ARGS='...'`              |
+| `make test`    | run all tests in `tests/`                              |
+| `make check`   | type check with all strict flags, no binary            |
+| `make format`  | format everything with odinfmt (`odinfmt.json`)        |
+| `make clean`   | remove `build/`                                        |
+
+| Variable   | Default        | Description                                           |
+| ---------- | -------------- | ----------------------------------------------------- |
+| `BUILD`    | `debug`        | `debug` or `release`                                  |
+| `ODIN`     | `odin`         | path to the compiler                                  |
+| `SANITIZE` | `1`            | `0` disables the address sanitizer in debug builds    |
+| `DEFINES`  |                | compile time overrides, see below                     |
+| `ARGS`     |                | arguments for `make run`                              |
+
+Hyperparameters are `#config` constants in `src/main.odin` and can be changed
+without editing code:
+
+```sh
+make run BUILD=release DEFINES="-define:TRAIN_STEPS=2000 -define:LEARNING_RATE=1.0" ARGS='...'
+```
+
+| Constant            | Default | Stage | Meaning                                       |
+| ------------------- | ------- | ----- | --------------------------------------------- |
+| `BATCH_SIZE`        | 128     | 2     | examples per training step                    |
+| `TRAIN_STEPS`       | 10000   | 2     | training steps                                |
+| `LEARNING_RATE`     | 0.5     | 2     | step size of gradient descent                 |
+| `CONTEXT_SIZE`      | 8       | 3     | characters the mlp sees before the prediction |
+| `HIDDEN_SIZE`       | 128     | 3     | neurons in the hidden layer                   |
+| `MLP_BATCH_SIZE`    | 64      | 3     | examples per training step                    |
+| `MLP_STEPS`         | 20000   | 3     | training steps                                |
+| `MLP_LEARNING_RATE` | 0.3     | 3     | step size at the start                        |
+| `LR_DECAY_AT`       | 0.75    | 3     | share of steps after which lr drops to 1/10   |
 
 ## Layout
 
 ```
-.
-├── Makefile
-├── include/                 # public headers, added to the include path
-├── src/                     # sources, picked up recursively
-│   └── main.c
-├── tests/                   # every tests/*.c becomes its own test binary
-│   ├── test.h               # tiny CHECK() / test_report() helpers
-│   └── test_example.c
-├── build/                   # created by make, ignored by git
-│   ├── debug/
-│   └── release/
-├── .clang-format
-├── .clang-tidy
-├── .editorconfig
-└── .github/workflows/ci.yml
+src/
+  main.odin        program flow and hyperparameters, one procedure per stage
+  args.odin        command line options
+  data.odin        random training windows, prompt -> context window
+  input.odin       --input as file path or literal text
+  vocabulary.odin  byte level tokenizer, VOCAB_SIZE = 256
+  random.odin      xorshift32 rng
+  softmax.odin     logits -> probabilities
+  bigram.odin      stage 1: count, smooth, normalize, loss, sampling
+  model.odin       stage 2: embeddings -> linear -> softmax, forward/backward/step
+  mlp.odin         stage 3: context window -> embeddings -> tanh layer -> softmax
+  gradcheck.odin   compares backprop with finite differences, for both models
+tests/
+  test_softmax.odin
+  test_model.odin  stage 2: initial loss, grad check, overfit, eval
+  test_mlp.odin    stage 3: init, saturation, grad check, context beats bigram
+  test_data.odin   window bounds, prompt padding, sliding window
 ```
-
-## Targets
-
-| Target              | What it does                                              |
-| ------------------- | --------------------------------------------------------- |
-| `make`              | debug build (default)                                     |
-| `make release`      | release build, same as `make BUILD=release`               |
-| `make run`          | build and run, arguments via `ARGS="..."`                 |
-| `make test`         | build and run all tests, stops at the first failing one   |
-| `make format`       | format all sources with clang-format                      |
-| `make format-check` | fail if anything is not formatted (used in CI)            |
-| `make lint`         | run clang-tidy                                            |
-| `make clean`        | remove `build/` and `compile_commands.json`               |
-| `make help`         | list all targets                                          |
-
-## Configuration
-
-Pass variables on the command line for one-off changes, or edit the top of the
-`Makefile` for permanent ones.
-
-| Variable   | Default        | Description                                          |
-| ---------- | -------------- | ---------------------------------------------------- |
-| `BUILD`    | `debug`        | `debug` or `release`, output goes to `build/<BUILD>/` |
-| `CC`       | `cc`           | compiler, e.g. `make CC=clang`                       |
-| `STD`      | `c17`          | language standard                                    |
-| `BIN`      | directory name | name of the binary                                   |
-| `SANITIZE` | `1`            | `0` disables ASan/UBSan in debug builds              |
-| `ARGS`     |                | arguments for `make run`                             |
-| `V`        | `0`            | `1` prints the full compiler commands                |
-
-Debug builds use `-O0 -g3` with sanitizers, release builds use `-O2 -DNDEBUG`.
-Both live side by side in `build/debug/` and `build/release/`. After switching
-compilers or changing flags run `make clean`.
-
-## Adding code
-
-New sources anywhere below `src/` and headers in `include/` are picked up
-automatically. To link a library, append it to `LDLIBS` in the `Makefile`:
-
-```make
-LDLIBS += -lm
-```
-
-Every `tests/*.c` is compiled into its own binary and linked against all
-objects except `main.o`, so tests can call anything in `src/`:
-
-```c
-#include "test.h"
-#include "mymodule.h"
-
-int main(void)
-{
-    CHECK(my_add(1, 2) == 3);
-    return test_report();
-}
-```
-
-`CHECK()` records failures instead of aborting, so one run shows every failing
-assertion. Memory errors and undefined behaviour are caught by the sanitizers.
 
 ## Editor
 
-`make` writes `compile_commands.json` to the project root. Any clangd based
-setup (neovim, helix, vscode, ...) picks it up and gets completion, diagnostics
-and go-to-definition without further configuration.
-
-## Requirements
-
-GNU make and gcc or clang. `clang-format` and `clang-tidy` are only needed for
-`make format` and `make lint`.
+`ols.json` and `odinfmt.json` configure [ols](https://github.com/DanielGavin/ols),
+the odin language server, with the same strict checks as the build.
